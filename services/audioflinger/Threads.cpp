@@ -2677,6 +2677,22 @@ sp<IAfTrack> PlaybackThread::createTrack_l(
                 goto Exit;
             }
 
+            // Miku-Picked UI: A2DP latency is mostly the sink's delay report (150 ms on some
+            // earbuds). That audio is buffered in the earbuds, yet the calculation below would
+            // make the app queue that much again. For apps that asked for a fast track and
+            // didn't get one (games), size the buffer for a few mixer periods instead.
+            // debug.af.a2dp_low_latency_periods tunes it, 0 restores the AOSP behaviour.
+            if (mType == MIXER && (requestedFlags & AUDIO_OUTPUT_FLAG_FAST)) {
+                const int32_t periods =
+                        property_get_int32("debug.af.a2dp_low_latency_periods", 3);
+                audio_utils::lock_guard _l(mutex());
+                if (periods > 0 &&
+                        isSingleDeviceType(outDeviceTypes_l(), audio_is_a2dp_out_device)) {
+                    const uint32_t periodMs = 1000 * mNormalFrameCount / mSampleRate;
+                    latencyMs = std::min(latencyMs, static_cast<uint32_t>(periods) * periodMs);
+                }
+            }
+
             minFrameCount = AudioSystem::calculateMinFrameCount(latencyMs, mNormalFrameCount,
                                 mSampleRate, sampleRate, speed /*, 0 mNotificationsPerBufferReq*/);
 
