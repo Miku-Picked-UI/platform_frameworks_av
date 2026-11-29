@@ -693,6 +693,12 @@ private:
 
     std::atomic<audio_mode_t> mMode = AUDIO_MODE_INVALID;
     std::atomic<bool> mBtNrecIsOff = false;
+    // Miku-Picked UI: pin global session 0 effects (e.g. AxionFx) to REMOTE_SUBMIX
+    // while Dual Speaker mode is active so effects run once before the 2-speaker split.
+    std::atomic<bool> mPickedDualSpeakerActive = false;
+
+    IAfPlaybackThread* findPickedSubmixThread_l() REQUIRES(mutex());
+    void repinGlobalEffectsForDualSpeaker_l(bool enable) REQUIRES(mutex());
 
     std::vector<AudioSessionRef*> mAudioSessionRefs GUARDED_BY(mutex());
 

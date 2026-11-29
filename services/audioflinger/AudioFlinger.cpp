@@ -1829,6 +1829,13 @@ status_t AudioFlinger::setParameters(audio_io_handle_t ioHandle, const String8& 
                 mScreenState = ((mScreenState & ~1) + 2) | isOff;
             }
         }
+        String8 dualSpeaker;
+        if (param.get(String8("picked_dual_speaker"), dualSpeaker) == NO_ERROR) {
+            const bool enable = (dualSpeaker == "1");
+            mPickedDualSpeakerActive.store(enable);
+            repinGlobalEffectsForDualSpeaker_l(enable);
+            final_result = NO_ERROR;
+        }
         return final_result;
     }
 
@@ -4306,6 +4313,11 @@ status_t AudioFlinger::createEffect(const media::CreateEffectRequest& request,
                 }
                 goto Register;
             }
+            if (mPickedDualSpeakerActive.load() && sessionId == AUDIO_SESSION_OUTPUT_MIX) {
+                if (IAfPlaybackThread* submix = findPickedSubmixThread_l(); submix != nullptr) {
+                    io = submix->id();
+                }
+            }
             ALOGV("createEffect() got io %d for effect %s", io, descOut.name);
         } else if (checkPlaybackThread_l(io) != nullptr
                         && sessionId != AUDIO_SESSION_OUTPUT_STAGE) {
@@ -4533,6 +4545,11 @@ NO_THREAD_SAFETY_ANALYSIS
         ALOGW("%s() bad dstIo %d", __func__, dstIo);
         return BAD_VALUE;
     }
+    if (mPickedDualSpeakerActive.load() && sessionId == AUDIO_SESSION_OUTPUT_MIX) {
+        if (IAfPlaybackThread* submix = findPickedSubmixThread_l(); submix != nullptr) {
+            dstThread = submix;
+        }
+    }
 
     IAfPlaybackThread* srcThread = checkPlaybackThread_l(srcIo);
     sp<IAfEffectChain> orphanChain = getOrphanEffectChain_l(sessionId);
@@ -4557,6 +4574,9 @@ NO_THREAD_SAFETY_ANALYSIS
         ALOGW("moveEffects() bad srcIo %d", srcIo);
         return BAD_VALUE;
     }
+    if (srcThread == dstThread) {
+        return NO_ERROR;
+    }
     // dstThread pointer validity has already been checked
     if (orphanChain != nullptr) {
         audio_utils::scoped_lock _ll(dstThread->mutex());
@@ -4565,6 +4585,77 @@ NO_THREAD_SAFETY_ANALYSIS
     // srcThread pointer validity has already been checked
     audio_utils::scoped_lock _ll(dstThread->mutex(), srcThread->mutex());
     return moveEffectChain_ll(sessionId, srcThread, dstThread);
+}
+
+IAfPlaybackThread* AudioFlinger::findPickedSubmixThread_l()
+{
+    for (const auto& [_, pt] : mPlaybackThreads) {
+        if (pt->type() != IAfThreadBase::MIXER) continue;
+        bool isSubmix = false;
+        {
+            audio_utils::lock_guard _tl(pt->mutex());
+            isSubmix = pt->outDeviceTypes_l().count(AUDIO_DEVICE_OUT_REMOTE_SUBMIX) != 0;
+        }
+        if (isSubmix) {
+            return pt.get();
+        }
+    }
+    return nullptr;
+}
+
+void AudioFlinger::repinGlobalEffectsForDualSpeaker_l(bool enable)
+NO_THREAD_SAFETY_ANALYSIS
+{
+    IAfPlaybackThread* srcThread = nullptr;
+    for (const auto& [_, pt] : mPlaybackThreads) {
+        const uint32_t sessionType = pt->hasAudioSession(AUDIO_SESSION_OUTPUT_MIX);
+        if ((pt->type() == IAfThreadBase::MIXER || pt->type() == IAfThreadBase::OFFLOAD) &&
+                ((sessionType & IAfThreadBase::EFFECT_SESSION) != 0)) {
+            srcThread = pt.get();
+            break;
+        }
+    }
+    sp<IAfEffectChain> orphanChain = getOrphanEffectChain_l(AUDIO_SESSION_OUTPUT_MIX);
+    if (srcThread == nullptr && orphanChain == nullptr) {
+        return;
+    }
+
+    IAfPlaybackThread* dstThread = nullptr;
+    if (enable) {
+        dstThread = findPickedSubmixThread_l();
+    } else {
+        // Only move back if global effects are currently sitting on a REMOTE_SUBMIX thread.
+        if (srcThread == nullptr) return;
+        bool srcIsSubmix = false;
+        {
+            audio_utils::lock_guard _tl(srcThread->mutex());
+            srcIsSubmix = srcThread->outDeviceTypes_l().count(AUDIO_DEVICE_OUT_REMOTE_SUBMIX) != 0;
+        }
+        if (!srcIsSubmix) return;
+        for (const auto& [_, pt] : mPlaybackThreads) {
+            if (pt->type() != IAfThreadBase::MIXER) continue;
+            bool isSubmix = false;
+            {
+                audio_utils::lock_guard _tl(pt->mutex());
+                isSubmix = pt->outDeviceTypes_l().count(AUDIO_DEVICE_OUT_REMOTE_SUBMIX) != 0;
+            }
+            if (!isSubmix) {
+                dstThread = pt.get();
+                break;
+            }
+        }
+    }
+
+    if (dstThread == nullptr || dstThread == srcThread) {
+        return;
+    }
+    if (orphanChain != nullptr) {
+        audio_utils::scoped_lock _ll(dstThread->mutex());
+        moveEffectChain_ll(AUDIO_SESSION_OUTPUT_MIX, nullptr, dstThread, orphanChain.get());
+        return;
+    }
+    audio_utils::scoped_lock _ll(dstThread->mutex(), srcThread->mutex());
+    moveEffectChain_ll(AUDIO_SESSION_OUTPUT_MIX, srcThread, dstThread);
 }
 
 
