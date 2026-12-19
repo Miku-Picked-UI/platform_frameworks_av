@@ -250,7 +250,7 @@ status_t AidlCamera3Device::initialize(sp<CameraProviderManager> manager,
 
             mZoomRatioMappers[physicalId] = ZoomRatioMapper(
                     &mPhysicalDeviceInfoMap[physicalId],
-                    mSupportNativeZoomRatio, usePrecorrectArray);
+                    manager->supportNativeZoomRatio(physicalId), usePrecorrectArray);
 
             if (SessionConfigurationUtils::supportsUltraHighResolutionCapture(
                     mPhysicalDeviceInfoMap[physicalId])) {

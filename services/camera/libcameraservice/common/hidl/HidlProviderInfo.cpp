@@ -793,7 +793,7 @@ HidlProviderInfo::HidlDeviceInfo3::HidlDeviceInfo3(
             }
 
             res = camera3::ZoomRatioMapper::overrideZoomRatioTags(
-                    &mPhysicalCameraCharacteristics[id], &mSupportNativeZoomRatio);
+                    &mPhysicalCameraCharacteristics[id], &mPhysicalCameraNativeZoomRatios[id]);
             if (OK != res) {
                 ALOGE("%s: Unable to override zoomRatio related tags: %s (%d)",
                         __FUNCTION__, strerror(-res), res);

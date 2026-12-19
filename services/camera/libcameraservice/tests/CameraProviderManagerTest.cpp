@@ -258,13 +258,21 @@ struct TestICameraProvider : virtual public provider::V2_5::ICameraProvider {
 };
 
 struct TestAidlCameraDevice : public aidl::android::hardware::camera::device::BnCameraDevice {
+    std::vector<uint8_t> mCharacteristics;
+    std::unordered_map<std::string, std::vector<uint8_t>> mPhysicalCharacteristics;
+
     ::ndk::ScopedAStatus getCameraCharacteristics(
-            ::aidl::android::hardware::camera::device::CameraMetadata*) override {
+            ::aidl::android::hardware::camera::device::CameraMetadata* characteristics) override {
+        characteristics->metadata = mCharacteristics;
         return ndk::ScopedAStatus::ok();
     }
     ::ndk::ScopedAStatus getPhysicalCameraCharacteristics(
-            const std::string&,
-            ::aidl::android::hardware::camera::device::CameraMetadata*) override {
+            const std::string& id,
+            ::aidl::android::hardware::camera::device::CameraMetadata* characteristics) override {
+        auto it = mPhysicalCharacteristics.find(id);
+        if (it != mPhysicalCharacteristics.end()) {
+            characteristics->metadata = it->second;
+        }
         return ndk::ScopedAStatus::ok();
     }
     ::ndk::ScopedAStatus getResourceCost(
@@ -322,6 +330,7 @@ class TestAidlICameraProvider : public aidl::android::hardware::camera::provider
   public:
     std::shared_ptr<ICameraProviderCallback> mCallback;
     std::vector<std::string> mDeviceNames;
+    std::shared_ptr<TestAidlCameraDevice> mDevice;
 
     TestAidlICameraProvider(const std::vector<std::string>& deviceNames) {
         mDeviceNames = deviceNames;
@@ -349,7 +358,7 @@ class TestAidlICameraProvider : public aidl::android::hardware::camera::provider
             const std::string&,
             std::shared_ptr<::aidl::android::hardware::camera::device::ICameraDevice>* device)
             override {
-        *device = ndk::SharedRefBase::make<TestAidlCameraDevice>();
+        *device = mDevice != nullptr ? mDevice : ndk::SharedRefBase::make<TestAidlCameraDevice>();
         return ndk::ScopedAStatus::ok();
     }
     ::ndk::ScopedAStatus notifyDeviceStateChange(int64_t) override {
@@ -927,4 +936,53 @@ TEST(CameraProviderManagerTest, AidlVirtualCameraProviderDiscoveredOnInit) {
     std::vector<std::string> cameraIds = providerManager->getCameraDeviceIds(&unavailableDeviceIds);
 
     EXPECT_THAT(cameraIds, ElementsAre("123"));
+}
+
+TEST(CameraProviderManagerTest, AidlLogicalAndPhysicalNativeZoomSupport) {
+    sp<CameraProviderManager> providerManager = new CameraProviderManager();
+    sp<TestStatusListener> statusListener = new TestStatusListener();
+    TestAidlInteractionProxy aidlServiceProxy;
+    TestHidlInteractionProxy hidlServiceProxy;
+
+    auto toBytes = [](CameraMetadata& metadata) {
+        const camera_metadata_t* buffer = metadata.getAndLock();
+        const uint8_t* start = reinterpret_cast<const uint8_t*>(buffer);
+        std::vector<uint8_t> bytes(start, start + get_camera_metadata_size(buffer));
+        metadata.unlock(buffer);
+        return bytes;
+    };
+
+    CameraMetadata logical;
+    const uint8_t capability = ANDROID_REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA;
+    const uint8_t physicalIds[] = {'2', '\0', '5', '2', '\0'};
+    const float logicalZoomRange[] = {0.5f, 30.0f};
+    ASSERT_EQ(OK, logical.update(ANDROID_REQUEST_AVAILABLE_CAPABILITIES, &capability, 1));
+    ASSERT_EQ(OK, logical.update(ANDROID_LOGICAL_MULTI_CAMERA_PHYSICAL_IDS, physicalIds,
+            sizeof(physicalIds)));
+    ASSERT_EQ(OK, logical.update(ANDROID_CONTROL_ZOOM_RATIO_RANGE, logicalZoomRange, 2));
+
+    CameraMetadata nativePhysical;
+    const float physicalZoomRange[] = {1.0f, 8.0f};
+    ASSERT_EQ(OK, nativePhysical.update(ANDROID_CONTROL_ZOOM_RATIO_RANGE, physicalZoomRange, 2));
+
+    CameraMetadata legacyPhysical;
+    const float maxDigitalZoom = 8.0f;
+    ASSERT_EQ(OK, legacyPhysical.update(ANDROID_SCALER_AVAILABLE_MAX_DIGITAL_ZOOM,
+            &maxDigitalZoom, 1));
+
+    auto device = ndk::SharedRefBase::make<TestAidlCameraDevice>();
+    device->mCharacteristics = toBytes(logical);
+    device->mPhysicalCharacteristics["2"] = toBytes(nativePhysical);
+    device->mPhysicalCharacteristics["52"] = toBytes(legacyPhysical);
+
+    auto provider = ndk::SharedRefBase::make<TestAidlICameraProvider>(
+            std::vector<std::string>{"device@1.1/virtual/123"});
+    provider->mDevice = device;
+    aidlServiceProxy.setProvider(provider);
+
+    ASSERT_EQ(OK, providerManager->initialize(statusListener,
+            &hidlServiceProxy, &aidlServiceProxy));
+    EXPECT_TRUE(providerManager->supportNativeZoomRatio("123"));
+    EXPECT_TRUE(providerManager->supportNativeZoomRatio("2"));
+    EXPECT_FALSE(providerManager->supportNativeZoomRatio("52"));
 }

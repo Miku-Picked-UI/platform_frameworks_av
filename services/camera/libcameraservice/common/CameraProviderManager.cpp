@@ -383,9 +383,10 @@ bool CameraProviderManager::supportNativeZoomRatio(const std::string &id) const 
     std::lock_guard<std::mutex> lock(mInterfaceMutex);
 
     auto deviceInfo = findDeviceInfoLocked(id);
-    if (deviceInfo == nullptr) return false;
+    if (deviceInfo != nullptr) return deviceInfo->supportNativeZoomRatio();
 
-    return deviceInfo->supportNativeZoomRatio();
+    auto [isHidden, parent] = isHiddenPhysicalCameraInternal(id);
+    return isHidden && parent->supportNativeZoomRatio(id);
 }
 
 bool CameraProviderManager::isCompositeJpegRDisabled(const std::string &id) const {

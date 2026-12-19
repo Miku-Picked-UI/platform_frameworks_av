@@ -646,6 +646,10 @@ private:
 
             bool hasFlashUnit() const { return mHasFlashUnit; }
             bool supportNativeZoomRatio() const { return mSupportNativeZoomRatio; }
+            bool supportNativeZoomRatio(const std::string& physicalId) const {
+                auto it = mPhysicalCameraNativeZoomRatios.find(physicalId);
+                return it != mPhysicalCameraNativeZoomRatios.end() && it->second;
+            }
             bool isCompositeJpegRDisabled() const { return mCompositeJpegRDisabled; }
             bool isCompositeHeicDisabled() const { return mCompositeHeicDisabled; }
             bool isCompositeHeicUltraHDRDisabled() const { return mCompositeHeicUltraHDRDisabled; }
@@ -712,6 +716,7 @@ private:
 
             bool mHasFlashUnit; // const after constructor
             bool mSupportNativeZoomRatio; // const after constructor
+            std::unordered_map<std::string, bool> mPhysicalCameraNativeZoomRatios;
             const std::vector<std::string>& mPublicCameraIds;
             bool mCompositeJpegRDisabled;
             bool mCompositeHeicDisabled;
